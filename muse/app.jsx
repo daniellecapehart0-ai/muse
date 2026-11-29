@@ -12,6 +12,7 @@ import { SettingsView } from './settings.jsx';
 import { DataView, DataCard } from './data.jsx';
 import { PackagesView, PackagesCard, PackageEditor } from './packages.jsx';
 import { registerServiceWorker } from './push.js';
+import { WardrobeView, WardrobeCard, ClosetItemEditor, LookEditor, DayEditor, PinEditor, isWardrobe, PieceImg, LookBoard } from './wardrobe.jsx';
 import { DocPage, APP } from './legal.jsx';
 import { AuthGate } from './auth.jsx';
 import { applyTheme, currentTheme } from './themes.js';
@@ -37,7 +38,8 @@ function Header({ route, q, setQ }) {
     return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
   }, [menu]);
   const onGifts = isGifts(route);
-  const onOrganize = !['home', 'settings', 'data', 'privacy', 'terms', 'help'].includes(route) && !onGifts;
+  const onWardrobe = isWardrobe(route);
+  const onOrganize = !['home', 'settings', 'data', 'privacy', 'terms', 'help'].includes(route) && !onGifts && !onWardrobe;
   const add = (m) => { setMenu(false); open(m); };
   return (
     <header className="topbar">
@@ -45,6 +47,7 @@ function Header({ route, q, setQ }) {
         <button type="button" className="wordmark" onClick={() => { setQ(''); go('home'); }} aria-label="MUSE home">MUSE</button>
         <nav className="mainnav" aria-label="Main">
           <button type="button" className={route === 'home' && !q ? 'on' : ''} aria-current={route === 'home' ? 'page' : undefined} onClick={() => { setQ(''); go('home'); }}>Home</button>
+          <button type="button" className={onWardrobe && !q ? 'on' : ''} aria-current={onWardrobe ? 'page' : undefined} onClick={() => { setQ(''); go(onWardrobe ? route : 'wardrobe'); }}>Wardrobe</button>
           <button type="button" className={onOrganize && !q ? 'on' : ''} aria-current={onOrganize ? 'page' : undefined} onClick={() => { setQ(''); go(onOrganize ? route : 'closet'); }}>Organize</button>
           <button type="button" className={onGifts && !q ? 'on' : ''} aria-current={onGifts ? 'page' : undefined} onClick={() => { setQ(''); go('gifts'); }}>Gifts</button>
           <button type="button" className={route === 'data' && !q ? 'on' : ''} aria-current={route === 'data' ? 'page' : undefined} onClick={() => { setQ(''); go('data'); }}>Your Data</button>
@@ -54,11 +57,14 @@ function Header({ route, q, setQ }) {
           <input type="search" className="input" placeholder="Search everything" aria-label="Search everything in MUSE" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
         <span className={`save-state ${status.state}`} role="status" aria-live="polite">{status.message}</span>
-        <IconBtn icon="gear" label="Settings" onClick={() => { setQ(''); go('settings'); }} />
+        <IconBtn icon="gear" label="Settings" className={`top-gear ${['settings', 'privacy', 'terms', 'help'].includes(route) ? 'on' : ''}`} onClick={() => { setQ(''); go('settings'); }} />
         <div className="add-wrap" ref={menuRef}>
           <Btn icon="plus" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu} aria-label="Add" title="Add"><span className="add-label">Add</span></Btn>
           {menu && (
             <div className="menu" role="menu">
+              <button role="menuitem" type="button" onClick={() => add({ type: 'closet-edit' })}>Piece I own</button>
+              <button role="menuitem" type="button" onClick={() => add({ type: 'look-edit' })}>Wardrobe outfit</button>
+              <span className="menu-sep" role="separator" />
               <button role="menuitem" type="button" onClick={() => add({ type: 'product-edit', kind: 'clothing' })}>Clothing item</button>
               <button role="menuitem" type="button" onClick={() => add({ type: 'product-edit', kind: 'makeup' })}>Makeup product</button>
               <button role="menuitem" type="button" onClick={() => add({ type: 'outfit-edit' })}>Outfit</button>
@@ -128,6 +134,7 @@ function Home() {
         <h1 className="hero-title">Everything you're saving up for.</h1>
         {isEmpty && <p className="lede">Save clothes and makeup you want, plan outfits and routines, and keep gift ideas for the people you love. Tap + to add your first item.</p>}
         <DataCard />
+        <WardrobeCard />
         <PackagesCard />
       </section>
       <div className="seg-tabs" role="tablist" aria-label="Wishlists">
@@ -169,7 +176,8 @@ function TabBar({ route }) {
   const { archivedIds } = useStore();
   const inArchive = route.startsWith('o-') && archivedIds.has(route.slice(2));
   const onGifts = isGifts(route) && !inArchive;
-  const onOrg = !!route && !['home', 'settings', 'data', 'privacy', 'terms', 'help'].includes(route) && !isGifts(route);
+  const onWard = isWardrobe(route);
+  const onOrg = !!route && !['home', 'settings', 'data', 'privacy', 'terms', 'help'].includes(route) && !isGifts(route) && !onWard;
   const T = ({ label, icon, on, onClick }) => (
     <button type="button" className={`tab ${on ? 'on' : ''}`} aria-current={on ? 'page' : undefined} onClick={onClick}>
       <Icon name={icon} size={22} /><span>{label}</span>
@@ -178,10 +186,10 @@ function TabBar({ route }) {
   return (
     <nav className="tabbar" aria-label="Main">
       <T label="Home" icon="home" on={route === 'home' || route === 'data'} onClick={() => go('home')} />
-      <T label="Organize" icon="grid" on={onOrg} onClick={() => go(onOrg ? route : 'closet')} />
+      <T label="Wardrobe" icon="hanger" on={onWard} onClick={() => go(onWard ? route : 'wardrobe')} />
       <button type="button" className="tab-add" aria-label="Add something" onClick={() => open({ type: 'add-menu' })}><Icon name="plus" size={28} /></button>
-      <T label="Gifts" icon="gift" on={onGifts} onClick={() => go('gifts')} />
-      <T label="Settings" icon="gear" on={['settings', 'privacy', 'terms', 'help'].includes(route) || inArchive} onClick={() => go('settings')} />
+      <T label="Organize" icon="grid" on={onOrg} onClick={() => go(onOrg ? route : 'closet')} />
+      <T label="Gifts" icon="gift" on={onGifts || inArchive} onClick={() => go('gifts')} />
     </nav>
   );
 }
@@ -190,9 +198,11 @@ function AddSheet({ onClose }) {
   const { open } = useNav();
   const { people } = useStore();
   const opts = [
-    ['Clothing item', 'shirt', { type: 'product-edit', kind: 'clothing' }],
+    ['Piece I own', 'hanger', { type: 'closet-edit' }],
+    ['Wardrobe outfit', 'shirt', { type: 'look-edit' }],
+    ['Clothing wish', 'heart', { type: 'product-edit', kind: 'clothing' }],
     ['Makeup product', 'lipstick', { type: 'product-edit', kind: 'makeup' }],
-    ['Outfit', 'grid', { type: 'outfit-edit' }],
+    ['Future outfit', 'grid', { type: 'outfit-edit' }],
     ['Makeup routine', 'list', { type: 'routine-edit' }],
     ['Collection', 'folder', { type: 'category-edit' }],
     ['Holiday list', 'calendar', { type: 'occasion-edit' }],
@@ -230,7 +240,7 @@ function Organize({ route }) {
 }
 
 function SearchResults({ q, clear }) {
-  const { products, outfits, routines, categories, byId, people, occasions, archivedIds } = useStore();
+  const { products, outfits, routines, categories, byId, people, occasions, archivedIds, closetItems, looks, closetById } = useStore();
   const { open, go } = useNav();
   const pl = people.filter((p) => matches(q, p.name, p.relationship, p.likes, p.favoriteColors, p.notes));
   const oc = occasions.filter((o) => matches(q, o.name, o.description));
@@ -238,14 +248,18 @@ function SearchResults({ q, clear }) {
   const os = outfits.filter((o) => matches(q, o.name, o.description, o.tags, o.occasion, o.season, o.notes, o.pieces.map((x) => byId[x.productId]?.name)));
   const rs = routines.filter((r) => matches(q, r.name, r.description, r.occasion, r.notes, r.steps.map((s) => byId[s.productId]?.name || s.standalone.name)));
   const cs = categories.filter((c) => matches(q, c.name, c.description));
-  const total = ps.length + os.length + rs.length + cs.length + pl.length + oc.length;
+  const ci = closetItems.filter((i) => matches(q, i.name, i.itemType, i.color, i.brand, i.size, i.notes, i.styleTags, i.occasions));
+  const lk = looks.filter((l) => matches(q, l.name, l.occasions, l.notes, l.inspiration, l.itemIds.map((x) => closetById[x]?.name)));
+  const total = ps.length + os.length + rs.length + cs.length + pl.length + oc.length + ci.length + lk.length;
   return (
     <section className="section" aria-live="polite">
       <div className="section-head">
         <div><p className="eyebrow">Search</p><h1 className="page-title">{total} result{total === 1 ? '' : 's'} for “{q}”</h1></div>
         <Btn variant="secondary" onClick={clear}>Clear search</Btn>
       </div>
-      {total === 0 && <Empty title="Nothing found" body="Search looks through items, gift ideas, people, holiday lists, outfits, routines and collections." />}
+      {total === 0 && <Empty title="Nothing found" body="Search looks through your closet, outfits, wishlist items, gift ideas, people, holiday lists, routines and collections." />}
+      {ci.length > 0 && <><h2 className="sub-title">In my closet</h2><div className="closet-grid">{ci.map((i) => <button key={i.id} type="button" className="closet-card" onClick={() => open({ type: 'closet-edit', item: i })}><PieceImg item={i} /><span className="closet-name">{i.name}</span></button>)}</div></>}
+      {lk.length > 0 && <><h2 className="sub-title">Wardrobe outfits</h2><div className="looks-grid">{lk.map((l) => <button key={l.id} type="button" className="look-card" onClick={() => open({ type: 'look-edit', look: l })}><LookBoard look={l} /><span className="look-name">{l.name}</span></button>)}</div></>}
       {pl.length > 0 && <><h2 className="sub-title">Gift profiles</h2><div className="grid people">{pl.map((p) => <PersonCard key={p.id} person={p} />)}</div></>}
       {oc.length > 0 && <><h2 className="sub-title">Holiday lists</h2><div className="grid cats">{oc.map((o) => <OccasionTile key={o.id} occ={o} />)}</div></>}
       {cs.length > 0 && <><h2 className="sub-title">Collections</h2><div className="grid cats">{cs.map((c) => <CategoryTile key={c.id} cat={c} />)}</div></>}
@@ -277,6 +291,10 @@ function ModalHost({ stack, closeTop, replaceTop }) {
       case 'add-menu': return wrap(<AddSheet onClose={closeTop} />);
       case 'package-edit': return wrap(<PackageEditor pkg={m.pkg} productId={m.productId} onClose={closeTop} />);
       case 'quick': return wrap(<QuickActions id={m.id} onClose={closeTop} />);
+      case 'closet-edit': return wrap(<ClosetItemEditor item={m.item} category={m.category} onClose={onClose} />);
+      case 'look-edit': return wrap(<LookEditor look={m.look} onClose={onClose} />);
+      case 'day-edit': return wrap(<DayEditor day={m.day} date={m.date} worn={m.worn} onClose={onClose} />);
+      case 'pin-edit': return wrap(<PinEditor pin={m.pin} onClose={onClose} />);
       default: return null;
     }
   });
@@ -304,7 +322,7 @@ function Shell() {
   const closeTop = useCallback(() => setStack((s) => s.slice(0, -1)), []);
   const replaceTop = useCallback((m) => setStack((s) => [...s.slice(0, -1), withKey(m)]), []);
   const nav = useMemo(() => ({ go, open }), [go, open]);
-  const valid = ['home', 'closet', 'routines', 'packages', 'collections'].includes(route) || route.startsWith('c-') || isGifts(route) || ['settings', 'data', 'privacy', 'terms', 'help'].includes(route);
+  const valid = ['home', 'closet', 'routines', 'packages', 'collections', 'wardrobe', 'w-closet', 'w-looks', 'w-plan', 'w-style'].includes(route) || route.startsWith('c-') || isGifts(route) || ['settings', 'data', 'privacy', 'terms', 'help'].includes(route);
   const r = valid ? route : 'home';
 
   let main;
@@ -314,6 +332,7 @@ function Shell() {
   else if (r === 'home') main = <Home />;
   else if (r === 'gifts') main = <GiftsView />;
   else if (r === 'data') main = <DataView />;
+  else if (isWardrobe(r)) main = <WardrobeView route={r} />;
   else if (['privacy', 'terms', 'help'].includes(r)) main = <DocPage route={r} />;
   else if (r === 'settings') main = <SettingsView onReplayWelcome={() => setSplash(true)} />;
   else if (r.startsWith('p-')) main = <PersonView id={r.slice(2)} />;

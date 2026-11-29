@@ -4,7 +4,7 @@
 import { supabase } from './supabase.js';
 import { PHOTO_BUCKET } from './config.js';
 
-export const STORES = ['products', 'categories', 'outfits', 'routines', 'people', 'occasions', 'packages', 'images'];
+export const STORES = ['products', 'categories', 'outfits', 'routines', 'people', 'occasions', 'packages', 'closetItems', 'looks', 'wardrobeDays', 'stylePins', 'images'];
 
 let uid = null;
 /** Called when someone signs in or out. Every query below is scoped to this account. */
@@ -85,6 +85,35 @@ const MAP = {
       remind: r.remind, message: r.message, timezone: r.timezone, delivered: r.delivered, deliveredAt: ms(r.delivered_at), notes: r.notes,
       remindedBeforeAt: ms(r.reminded_before_at), remindedDayofAt: ms(r.reminded_dayof_at), createdAt: ms(r.created_at), updatedAt: ms(r.updated_at) }),
   },
+  closetItems: {
+    table: 'closet_items', select: '*',
+    toRow: (c) => ({ id: c.id, user_id: uid, product_id: isUuid(c.productId) ? c.productId : null, name: c.name, category: c.category, item_type: c.itemType, color: c.color, brand: c.brand, size: c.size,
+      seasons: c.seasons, warmth: c.warmth, occasions: c.occasions, style_tags: c.styleTags, rain_ok: c.rainOk, favorite: c.favorite, notes: c.notes, image_path: pathOf(c.imageId),
+      created_at: iso(c.createdAt), updated_at: iso(c.updatedAt) }),
+    fromRow: (r) => ({ id: r.id, productId: r.product_id, name: r.name, category: r.category, itemType: r.item_type, color: r.color, brand: r.brand, size: r.size,
+      seasons: r.seasons || [], warmth: r.warmth, occasions: r.occasions || [], styleTags: r.style_tags || [], rainOk: r.rain_ok, favorite: r.favorite, notes: r.notes, imageId: idOf(r.image_path),
+      createdAt: ms(r.created_at), updatedAt: ms(r.updated_at) }),
+  },
+  looks: {
+    table: 'looks', select: '*, look_items(item_id, position)',
+    toRow: (l) => ({ id: l.id, user_id: uid, name: l.name, occasions: l.occasions, seasons: l.seasons, temp_min: l.tempMin, temp_max: l.tempMax, rain_ok: l.rainOk, source: l.source,
+      inspiration: l.inspiration, notes: l.notes, favorite: l.favorite, cover_path: pathOf(l.coverImageId), created_at: iso(l.createdAt), updated_at: iso(l.updatedAt) }),
+    fromRow: (r) => ({ id: r.id, name: r.name, occasions: r.occasions || [], seasons: r.seasons || [], tempMin: r.temp_min, tempMax: r.temp_max, rainOk: r.rain_ok, source: r.source,
+      inspiration: r.inspiration, notes: r.notes, favorite: r.favorite, coverImageId: idOf(r.cover_path),
+      itemIds: (r.look_items || []).sort((a, b) => a.position - b.position).map((x) => x.item_id), createdAt: ms(r.created_at), updatedAt: ms(r.updated_at) }),
+    child: { table: 'look_items', fk: 'look_id', rows: (l) => (l.itemIds || []).filter(isUuid).map((item, i) => ({ user_id: uid, look_id: l.id, item_id: item, position: i })) },
+  },
+  wardrobeDays: {
+    table: 'wardrobe_days', select: '*',
+    toRow: (w) => ({ id: w.id, user_id: uid, date: w.date, look_id: isUuid(w.lookId) ? w.lookId : null, status: w.status, occasion: w.occasion, weather: w.weather, note: w.note,
+      created_at: iso(w.createdAt), updated_at: iso(w.updatedAt) }),
+    fromRow: (r) => ({ id: r.id, date: r.date, lookId: r.look_id, status: r.status, occasion: r.occasion, weather: r.weather, note: r.note, createdAt: ms(r.created_at), updatedAt: ms(r.updated_at) }),
+  },
+  stylePins: {
+    table: 'style_pins', select: '*',
+    toRow: (p) => ({ id: p.id, user_id: uid, image_path: pathOf(p.imageId), note: p.note, tags: p.tags, source_url: p.sourceUrl, created_at: iso(p.createdAt), updated_at: iso(p.updatedAt) }),
+    fromRow: (r) => ({ id: r.id, imageId: idOf(r.image_path), note: r.note, tags: r.tags || [], sourceUrl: r.source_url, createdAt: ms(r.created_at), updatedAt: ms(r.updated_at) }),
+  },
   routines: {
     table: 'routines', select: '*, routine_steps(*)',
     toRow: (r) => ({ id: r.id, user_id: uid, name: r.name, description: r.description, occasion: r.occasion, duration: r.duration, notes: r.notes, favorite: r.favorite, cover_path: pathOf(r.coverImageId), created_at: iso(r.createdAt), updated_at: iso(r.updatedAt) }),
@@ -94,12 +123,13 @@ const MAP = {
   },
 };
 /** Tables from later updates; if the database doesn't have them yet, MUSE treats them as empty. */
-const OPTIONAL = new Set(['packages']);
+const OPTIONAL = new Set(['packages', 'closetItems', 'looks', 'wardrobeDays', 'stylePins']);
+const UPDATE_FILE = { packages: 'supabase-packages.sql', closetItems: 'supabase-wardrobe.sql', looks: 'supabase-wardrobe.sql', wardrobeDays: 'supabase-wardrobe.sql', stylePins: 'supabase-wardrobe.sql' };
 export const missing = new Set();
 export const needsUpdate = (store) => missing.has(store);
 
 // Parents are written before anything that points at them.
-const PUT_ORDER = ['categories', 'people', 'occasions', 'products', 'packages', 'outfits', 'routines'];
+const PUT_ORDER = ['categories', 'people', 'occasions', 'products', 'packages', 'outfits', 'routines', 'closetItems', 'looks', 'wardrobeDays', 'stylePins'];
 
 // Child rows are rewritten only when they changed since we last saw them.
 const childSig = new Map();
@@ -158,7 +188,8 @@ async function shrink(blob) {
     const c = document.createElement('canvas');
     c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    const out = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.86));
+    const clear = /png|webp/.test(blob.type); // cut-out clothing photos keep their see-through background
+    const out = await new Promise((res) => c.toBlob(res, clear ? 'image/png' : 'image/jpeg', 0.86));
     return out && out.size < blob.size ? out : blob;
   } catch { return blob; }
 }
@@ -194,14 +225,14 @@ export async function commit(ops) {
 
   for (const [s, ids] of Object.entries(ops.del || {})) {
     const list = (ids || []).filter(Boolean);
-    if (!list.length || s === 'images') continue;
+    if (!list.length || s === 'images' || missing.has(s)) continue;
     check(await supabase.from(MAP[s].table).delete().in('id', list));
     list.forEach((id) => childSig.delete(s + ':' + id));
   }
 
   for (const s of PUT_ORDER) {
     const recs = ops.put?.[s];
-    if (recs?.length && missing.has(s)) throw new Error('Packages need a quick database update first. Run supabase-packages.sql in Supabase.');
+    if (recs?.length && missing.has(s)) throw new Error(`This part of MUSE needs a quick database update first. Run ${UPDATE_FILE[s]} in Supabase.`);
     if (recs?.length) check(await supabase.from(MAP[s].table).upsert(recs.map(MAP[s].toRow), { onConflict: 'id' }));
   }
   for (const s of PUT_ORDER) {
@@ -226,6 +257,7 @@ async function clearStore(s) {
     urlCache.clear();
     return;
   }
+  if (missing.has(s)) return;
   check(await supabase.from(MAP[s].table).delete().eq('user_id', uid));
   [...childSig.keys()].filter((k) => k.startsWith(s + ':')).forEach((k) => childSig.delete(k));
 }

@@ -1,5 +1,6 @@
 import React from 'react';
 import { useStore } from './store.jsx';
+import { useNav } from './nav.js';
 import { getAll } from './db.js';
 import { normalizeAll } from './model.js';
 import { Btn, Modal, useUi } from './ui.jsx';
@@ -39,7 +40,9 @@ async function saveFile(filename, text, mime) {
 /** Restored records always get fresh ids (swapped everywhere they're referenced), so a backup never collides with records that already exist, in this account or any other. */
 function remapIds(data, images) {
   const map = new Map();
-  const fix = (id) => { if (!id || id === 'birthday') return id; if (!map.has(id)) map.set(id, crypto.randomUUID()); return map.get(id); };
+  // ids defined in the file get fresh ones; anything else points at a record already in the account and is left alone
+  const defined = new Set([...images.map((i) => i.id), ...Object.values(data).flatMap((list) => (Array.isArray(list) ? list.map((r) => r.id) : []))]);
+  const fix = (id) => { if (!id || id === 'birthday' || !defined.has(id)) return id; if (!map.has(id)) map.set(id, crypto.randomUUID()); return map.get(id); };
   ['products', 'categories', 'people', 'occasions', 'outfits', 'routines'].forEach((k) => data[k].forEach((r) => { r.id = fix(r.id); }));
   data.products.forEach((p) => { p.categoryId = fix(p.categoryId); p.personId = fix(p.personId); p.occasionId = fix(p.occasionId); p.imageId = fix(p.imageId); });
   data.categories.forEach((c) => { c.coverImageId = fix(c.coverImageId); });
@@ -48,6 +51,10 @@ function remapIds(data, images) {
   data.outfits.forEach((o) => { o.coverImageId = fix(o.coverImageId); o.pieces.forEach((x) => { x.id = fix(x.id); x.productId = fix(x.productId); }); });
   data.routines.forEach((r) => { r.coverImageId = fix(r.coverImageId); r.steps.forEach((s) => { s.id = fix(s.id); s.productId = fix(s.productId); }); });
   (data.packages || []).forEach((k) => { k.id = fix(k.id); k.productId = fix(k.productId); });
+  (data.closetItems || []).forEach((c) => { c.id = fix(c.id); c.productId = fix(c.productId); c.imageId = fix(c.imageId); });
+  (data.looks || []).forEach((l) => { l.id = fix(l.id); l.coverImageId = fix(l.coverImageId); l.itemIds = l.itemIds.map(fix); });
+  (data.wardrobeDays || []).forEach((w) => { w.id = fix(w.id); w.lookId = fix(w.lookId); });
+  (data.stylePins || []).forEach((p) => { p.id = fix(p.id); p.imageId = fix(p.imageId); });
   images.forEach((im) => { im.id = fix(im.id); });
 }
 
@@ -56,6 +63,7 @@ const stamp = () => new Date().toISOString().slice(0, 10);
 export function BackupPanel({ onClose }) {
   const store = useStore();
   const { confirm, toast } = useUi();
+  const { go } = useNav();
   const [busy, setBusy] = useState('');
   const [pending, setPending] = useState(null); // parsed import awaiting a choice
   const [importErr, setImportErr] = useState('');
@@ -67,7 +75,7 @@ export function BackupPanel({ onClose }) {
       const imgs = await getAll('images');
       const images = [];
       for (const r of imgs) if (r.blob instanceof Blob) images.push({ id: r.id, type: r.blob.type, data: await blobToDataURL(r.blob) });
-      const payload = { app: 'MUSE', version: 1, exportedAt: new Date().toISOString(), products: store.products, categories: store.categories, outfits: store.outfits, routines: store.routines, people: store.people, occasions: store.allOccasions, packages: store.packages, images };
+      const payload = { app: 'MUSE', version: 1, exportedAt: new Date().toISOString(), products: store.products, categories: store.categories, outfits: store.outfits, routines: store.routines, people: store.people, occasions: store.allOccasions, packages: store.packages, closetItems: store.closetItems, looks: store.looks, wardrobeDays: store.wardrobeDays, stylePins: store.stylePins, images };
       const text = JSON.stringify(payload);
       const r = await saveFile(`muse-backup-${stamp()}.json`, text, 'application/json');
       if (r === 'saved') toast('Backup saved');
@@ -97,8 +105,8 @@ export function BackupPanel({ onClose }) {
     if (!f) return;
     try {
       const raw = JSON.parse(await f.text());
-      if (!raw || raw.app !== 'MUSE' || !Array.isArray(raw.products)) throw new Error('This file is not a MUSE backup.');
-      const { data, invalid } = normalizeAll(raw);
+      if (!raw || raw.app !== 'MUSE' || !['products', 'closetItems', 'looks', 'stylePins'].some((k) => Array.isArray(raw[k]))) throw new Error('This file is not a MUSE backup.');
+      const { data, invalid } = normalizeAll(raw, { closetItems: store.closetItems.map((c) => c.id), looks: store.looks.map((l) => l.id) });
       const images = [];
       let badImages = 0;
       for (const im of Array.isArray(raw.images) ? raw.images : []) {
@@ -106,7 +114,7 @@ export function BackupPanel({ onClose }) {
         if (blob && blob.type.startsWith('image/')) images.push({ id: im.id, blob, type: blob.type, createdAt: Date.now() }); else badImages++;
       }
       remapIds(data, images);
-      setPending({ name: f.name, data, images, invalid: invalid + badImages, exportedAt: raw.exportedAt });
+      setPending({ name: f.name, data, images, invalid: invalid + badImages, exportedAt: raw.exportedAt, claude: raw.madeBy === 'Claude' });
     } catch (err) { setImportErr(err instanceof SyntaxError ? 'That file is not valid JSON.' : err.message); }
   }
 
@@ -120,7 +128,15 @@ export function BackupPanel({ onClose }) {
     });
     if (!ok) return;
     setBusy('import');
-    if (await store.actions.importAll(p.data, p.images, mode)) { toast('Backup restored'); setPending(null); }
+    if (mode === 'replace') { // existing pieces are about to be removed, so only links inside the file survive
+      const ids = new Set(p.data.closetItems.map((c) => c.id)); const lids = new Set(p.data.looks.map((l) => l.id));
+      p.data.looks.forEach((l) => { l.itemIds = l.itemIds.filter((x) => ids.has(x)); });
+      p.data.wardrobeDays.forEach((w) => { if (w.lookId && !lids.has(w.lookId)) w.lookId = null; });
+    }
+    if (await store.actions.importAll(p.data, p.images, mode)) {
+      setPending(null);
+      if (p.claude) { toast('Added to your Wardrobe ✨'); onClose(); go(p.data.closetItems.length ? 'w-closet' : 'w-looks'); } else toast('Backup restored');
+    }
     setBusy('');
   }
 
@@ -134,7 +150,7 @@ export function BackupPanel({ onClose }) {
     <Modal title="Backup & export" onClose={onClose} size="md">
       <div className="backup">
         <p className="hint">Everything is saved to your MUSE account, so it shows up wherever you sign in. Export a backup to keep your own copy. To bring in what you saved in the earlier, on-device version of MUSE, export a backup there and restore it here.</p>
-        <p className="muted num">In your account: {n('products')} items · {n('outfits')} outfits · {n('routines')} routines · {n('categories')} collections · {n('people')} gift profiles · {store.allOccasions.length} holiday lists</p>
+        <p className="muted num">In your account: {n('closetItems')} closet pieces · {n('looks')} wardrobe outfits · {n('products')} items · {n('outfits')} outfits · {n('routines')} routines · {n('categories')} collections · {n('people')} gift profiles · {store.allOccasions.length} holiday lists</p>
         <div className="backup-block">
           <h3 className="sub-title">Export</h3>
           <div className="row-actions">
@@ -158,7 +174,8 @@ export function BackupPanel({ onClose }) {
           {pending && (
             <div className="import-summary" role="region" aria-label="Backup contents">
               <p><strong>{pending.name}</strong>{pending.exportedAt ? ` · exported ${fmtDate(Date.parse(pending.exportedAt))}` : ''}</p>
-              <p className="num">{pending.data.products.length} items · {pending.data.outfits.length} outfits · {pending.data.routines.length} routines · {pending.data.categories.length} collections · {pending.data.people.length} gift profiles · {pending.data.occasions.length} holiday lists · {pending.images.length} photos</p>
+              {pending.claude && <p className="hint">Made for you by Claude. Choose <strong>Add to my account</strong> to put it in your Wardrobe.</p>}
+              <p className="num">{pending.data.closetItems.length + pending.data.looks.length + pending.data.stylePins.length > 0 && <>{pending.data.closetItems.length} closet pieces · {pending.data.looks.length} wardrobe outfits · {pending.data.stylePins.length} style pins · </>}{pending.data.products.length} items · {pending.data.outfits.length} outfits · {pending.data.routines.length} routines · {pending.data.categories.length} collections · {pending.data.people.length} gift profiles · {pending.data.occasions.length} holiday lists · {pending.images.length} photos</p>
               {pending.invalid > 0 && <p className="hint">{pending.invalid} damaged record{pending.invalid > 1 ? 's' : ''} will be skipped.</p>}
               <div className="row-actions">
                 <Btn variant="secondary" onClick={() => applyImport('merge')} disabled={!!busy}>Add to my account</Btn>

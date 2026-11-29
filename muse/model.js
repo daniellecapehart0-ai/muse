@@ -126,9 +126,72 @@ export function normPackage(r) {
   };
 }
 
-export const NORMALIZERS = { products: normProduct, categories: normCategory, outfits: normOutfit, routines: normRoutine, people: normPerson, occasions: normOccasion, packages: normPackage };
+// ---------- Wardrobe: clothes you own ----------
+export const CLOSET_CATEGORIES = [
+  ['top', 'Tops'], ['bottom', 'Bottoms'], ['dress', 'Dresses & sets'], ['outerwear', 'Outerwear'], ['shoes', 'Shoes'], ['bag', 'Bags'],
+  ['accessory', 'Accessories'], ['jewelry', 'Jewelry'], ['activewear', 'Activewear'], ['loungewear', 'Loungewear'], ['swim', 'Swim'], ['other', 'Other'],
+];
+export const WARDROBE_SEASONS = ['spring', 'summer', 'fall', 'winter'];
+export const WARMTH = [[1, 'Hot days'], [2, 'Warm'], [3, 'Mild'], [4, 'Cool'], [5, 'Cold days']];
+const tags = (v, max = 20) => (Array.isArray(v) ? [...new Set(v.map((x) => str(x).trim().toLowerCase()).filter(Boolean))].slice(0, max) : []);
+const temp = (v) => (num(v) != null && v > -60 && v < 140 ? Math.round(v) : null);
 
-export function normalizeAll(raw) {
+/** A piece of clothing you own. productId links the wishlist item it came from. */
+export function normClosetItem(r) {
+  if (!r || !okId(r.id)) return null;
+  return {
+    id: r.id, productId: okId(r.productId) ? r.productId : null,
+    name: str(r.name).trim().slice(0, 200) || 'Untitled piece',
+    category: oneOf(r.category, CLOSET_CATEGORIES.map((c) => c[0]), 'other'),
+    itemType: str(r.itemType).trim(), color: str(r.color).trim(), brand: str(r.brand).trim(), size: str(r.size).trim(),
+    seasons: tags(r.seasons).filter((s) => WARDROBE_SEASONS.includes(s)),
+    warmth: [1, 2, 3, 4, 5].includes(r.warmth) ? r.warmth : 3,
+    occasions: tags(r.occasions), styleTags: tags(r.styleTags), rainOk: r.rainOk !== false, favorite: !!r.favorite, notes: str(r.notes),
+    imageId: okId(r.imageId) ? r.imageId : null,
+    createdAt: ts(r.createdAt), updatedAt: ts(r.updatedAt || r.createdAt),
+  };
+}
+
+/** An outfit made from your own clothes. itemIds are closet item ids, in order. source 'claude' = suggested by Claude. */
+export function normLook(r) {
+  if (!r || !okId(r.id)) return null;
+  let tempMin = temp(r.tempMin), tempMax = temp(r.tempMax);
+  if (tempMin != null && tempMax != null && tempMin > tempMax) [tempMin, tempMax] = [tempMax, tempMin];
+  return {
+    id: r.id, name: str(r.name).trim().slice(0, 200) || 'Untitled outfit',
+    occasions: tags(r.occasions), seasons: tags(r.seasons).filter((s) => WARDROBE_SEASONS.includes(s)),
+    tempMin, tempMax, rainOk: r.rainOk !== false, source: oneOf(r.source, ['me', 'claude'], 'me'),
+    inspiration: str(r.inspiration), notes: str(r.notes), favorite: !!r.favorite,
+    coverImageId: okId(r.coverImageId) ? r.coverImageId : null,
+    itemIds: Array.isArray(r.itemIds) ? [...new Set(r.itemIds.filter(okId))] : [],
+    createdAt: ts(r.createdAt), updatedAt: ts(r.updatedAt || r.createdAt),
+  };
+}
+
+/** A day in the outfit planner: planned ahead, or logged as worn. */
+export function normWardrobeDay(r) {
+  if (!r || !okId(r.id) || !isoDate(r.date)) return null;
+  return {
+    id: r.id, date: r.date, lookId: okId(r.lookId) ? r.lookId : null, status: oneOf(r.status, ['planned', 'worn'], 'planned'),
+    occasion: str(r.occasion).trim(), weather: str(r.weather).slice(0, 80), note: str(r.note),
+    createdAt: ts(r.createdAt), updatedAt: ts(r.updatedAt || r.createdAt),
+  };
+}
+
+/** Style board: a saved Pinterest pin or other inspiration photo. */
+export function normStylePin(r) {
+  if (!r || !okId(r.id)) return null;
+  return {
+    id: r.id, imageId: okId(r.imageId) ? r.imageId : null, note: str(r.note), tags: tags(r.tags), sourceUrl: str(r.sourceUrl),
+    createdAt: ts(r.createdAt), updatedAt: ts(r.updatedAt || r.createdAt),
+  };
+}
+
+export const NORMALIZERS = { products: normProduct, categories: normCategory, outfits: normOutfit, routines: normRoutine, people: normPerson, occasions: normOccasion, packages: normPackage,
+  closetItems: normClosetItem, looks: normLook, wardrobeDays: normWardrobeDay, stylePins: normStylePin };
+
+/** known: ids already in the account that an import may point at, e.g. { closetItems: [...], looks: [...] } */
+export function normalizeAll(raw, known = {}) {
   const out = {}; let invalid = 0;
   for (const [k, fn] of Object.entries(NORMALIZERS)) {
     const list = Array.isArray(raw[k]) ? raw[k] : [];
@@ -147,6 +210,11 @@ export function normalizeAll(raw) {
   out.people = out.people.map((p) => ({ ...p, eventIds: p.eventIds.filter((e) => e === 'birthday' || occIds.has(e)) }));
   const productIds = new Set(out.products.map((p) => p.id));
   out.packages = out.packages.map((k) => (k.productId && !productIds.has(k.productId) ? { ...k, productId: null } : k));
+  out.closetItems = out.closetItems.map((c) => (c.productId && !productIds.has(c.productId) ? { ...c, productId: null } : c));
+  const closetIds = new Set([...out.closetItems.map((c) => c.id), ...(known.closetItems || [])]);
+  out.looks = out.looks.map((l) => ({ ...l, itemIds: l.itemIds.filter((id) => closetIds.has(id)) }));
+  const lookIds = new Set([...out.looks.map((l) => l.id), ...(known.looks || [])]);
+  out.wardrobeDays = out.wardrobeDays.map((w) => (w.lookId && !lookIds.has(w.lookId) ? { ...w, lookId: null } : w));
   const ownIds = new Set(out.products.filter((p) => p.kind !== 'gift').map((p) => p.id));
   out.occasions = out.occasions.map((o) => ({ ...o, productIds: o.productIds.filter((id) => ownIds.has(id)) }));
   return { data: out, invalid };

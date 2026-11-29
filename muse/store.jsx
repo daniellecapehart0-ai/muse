@@ -1,14 +1,14 @@
 import React from 'react';
 import { getAll, getOne, commit, forgetImage } from './db.js';
-import { normalizeAll, normProduct, normCategory, normOutfit, normRoutine, normPerson, normOccasion, normPackage } from './model.js';
+import { normalizeAll, normProduct, normCategory, normOutfit, normRoutine, normPerson, normOccasion, normPackage, normClosetItem, normLook, normWardrobeDay, normStylePin } from './model.js';
 import { uid, sortOccasions, isArchived } from './util.js';
 
 const { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } = React;
 const StoreCtx = createContext(null);
 export const useStore = () => useContext(StoreCtx);
 
-const EMPTY = { products: [], categories: [], outfits: [], routines: [], people: [], occasions: [], packages: [] };
-const ALL_STORES = ['products', 'categories', 'outfits', 'routines', 'people', 'occasions', 'packages', 'images'];
+const EMPTY = { products: [], categories: [], outfits: [], routines: [], people: [], occasions: [], packages: [], closetItems: [], looks: [], wardrobeDays: [], stylePins: [] };
+const ALL_STORES = ['products', 'categories', 'outfits', 'routines', 'people', 'occasions', 'packages', 'closetItems', 'looks', 'wardrobeDays', 'stylePins', 'images'];
 
 const isDone = (s) => s === 'purchased' || s === 'given';
 
@@ -119,6 +119,7 @@ export function StoreProvider({ children, onError, onDeleted, onPurchased }) {
       const occasions = d0.occasions.filter((o) => o.productIds.some((id) => set.has(id)))
         .map((o) => ({ ...o, productIds: o.productIds.filter((id) => !set.has(id)), updatedAt: now }));
       const packages = d0.packages.filter((k) => set.has(k.productId)).map((k) => ({ ...k, productId: null, updatedAt: now }));
+      const closetItems = d0.closetItems.filter((c) => set.has(c.productId)).map((c) => ({ ...c, productId: null, updatedAt: now }));
       const swap = (list, changed) => list.map((x) => changed.find((c) => c.id === x.id) || x);
       // keep everything needed to undo: the items, their photos, and the lists they were in before
       const undo = { put: {
@@ -127,15 +128,68 @@ export function StoreProvider({ children, onError, onDeleted, onPurchased }) {
         routines: d0.routines.filter((r) => routines.some((x) => x.id === r.id)),
         occasions: d0.occasions.filter((o) => occasions.some((x) => x.id === o.id)),
         packages: d0.packages.filter((k) => packages.some((x) => x.id === k.id)),
+        closetItems: d0.closetItems.filter((c) => closetItems.some((x) => x.id === c.id)),
       } };
       const ok = await run(
-        { put: { outfits, routines, occasions, packages }, del: { products: ids, images: prods.map((p) => p.imageId).filter(Boolean) } },
-        (d) => ({ ...d, products: d.products.filter((p) => !set.has(p.id)), outfits: swap(d.outfits, outfits), routines: swap(d.routines, routines), occasions: swap(d.occasions, occasions), packages: swap(d.packages, packages) }),
+        { put: { outfits, routines, occasions, packages, closetItems }, del: { products: ids, images: prods.map((p) => p.imageId).filter(Boolean) } },
+        (d) => ({ ...d, products: d.products.filter((p) => !set.has(p.id)), outfits: swap(d.outfits, outfits), routines: swap(d.routines, routines), occasions: swap(d.occasions, occasions), packages: swap(d.packages, packages), closetItems: swap(d.closetItems, closetItems) }),
       );
       if (ok && onDeleted) onDeleted(prods.length === 1 ? `Deleted ${prods[0].name}` : `Deleted ${prods.length} items`, () => restoreSnap(undo));
       return ok;
     },
     async savePackage(draft) { return saveDoc('packages', normPackage, draft, null, false); },
+
+    // ---------- Wardrobe ----------
+    async saveClosetItem(draft, file, keepImage) { return saveDoc('closetItems', normClosetItem, draft, file, keepImage, 'imageId'); },
+    async saveLook(draft, file, keepImage) { return saveDoc('looks', normLook, draft, file, keepImage); },
+    async saveWardrobeDay(draft) { return saveDoc('wardrobeDays', normWardrobeDay, draft, null, false); },
+    async saveStylePin(draft, file, keepImage) { return saveDoc('stylePins', normStylePin, draft, file, keepImage, 'imageId'); },
+    /** Several inspiration photos at once. */
+    async addStylePins(files) {
+      const now = Date.now();
+      const images = files.map((f) => ({ id: uid(), blob: f, type: f.type, createdAt: now }));
+      const pins = images.map((im, i) => normStylePin({ id: uid(), imageId: im.id, createdAt: now + i, updatedAt: now + i }));
+      return run({ put: { stylePins: pins, images } }, (d) => ({ ...d, stylePins: [...d.stylePins, ...pins] }));
+    },
+    /** Removes a piece from your closet and from any outfit that used it. */
+    async deleteClosetItem(id) {
+      const d0 = dataRef.current;
+      const item = d0.closetItems.find((c) => c.id === id); if (!item) return false;
+      const now = Date.now();
+      const looks = d0.looks.filter((l) => l.itemIds.includes(id)).map((l) => ({ ...l, itemIds: l.itemIds.filter((x) => x !== id), updatedAt: now }));
+      const undo = { put: { closetItems: [item], images: await readImages([item.imageId]), looks: d0.looks.filter((l) => l.itemIds.includes(id)) } };
+      const ok = await run({ put: { looks }, del: { closetItems: [id], images: [item.imageId].filter(Boolean) } },
+        (d) => ({ ...d, closetItems: d.closetItems.filter((c) => c.id !== id), looks: d.looks.map((l) => looks.find((x) => x.id === l.id) || l) }));
+      if (ok && onDeleted) onDeleted(`Deleted ${item.name}`, () => restoreSnap(undo));
+      return ok;
+    },
+    /** Deleting an outfit keeps the planner days, just without the outfit. */
+    async deleteLook(id) {
+      const d0 = dataRef.current;
+      const look = d0.looks.find((l) => l.id === id); if (!look) return false;
+      const days = d0.wardrobeDays.filter((w) => w.lookId === id);
+      const undo = { put: { looks: [look], images: await readImages([look.coverImageId]), wardrobeDays: days } };
+      const ok = await run({ del: { looks: [id], images: [look.coverImageId].filter(Boolean) } },
+        (d) => ({ ...d, looks: d.looks.filter((l) => l.id !== id), wardrobeDays: d.wardrobeDays.map((w) => (w.lookId === id ? { ...w, lookId: null } : w)) }));
+      if (ok && onDeleted) onDeleted(`Deleted ${look.name}`, () => restoreSnap(undo));
+      return ok;
+    },
+    /** Logs an outfit as worn on a date. A plan for that date with the same outfit becomes the worn entry. */
+    async wearLook(lookId, date, extra = {}) {
+      const plan = dataRef.current.wardrobeDays.find((w) => w.date === date && w.lookId === lookId);
+      return saveDoc('wardrobeDays', normWardrobeDay, { ...(plan || {}), ...extra, lookId, date, status: 'worn' }, null, false);
+    },
+    /** Copies a bought wishlist item (and its photo) into your closet. */
+    async closetFromProduct(productId) {
+      const p = dataRef.current.products.find((x) => x.id === productId); if (!p) return null;
+      const now = Date.now();
+      const [img] = await readImages([p.imageId]);
+      const image = img ? { ...img, id: uid(), createdAt: now } : null;
+      const rec = normClosetItem({ id: uid(), productId: p.id, name: p.name, brand: p.brand, size: p.size, color: p.color, itemType: p.productType,
+        category: 'top', imageId: image?.id || null, notes: p.url ? `From ${p.store || 'the shop'}: ${p.url}` : '', createdAt: now, updatedAt: now });
+      const ok = await run({ put: { closetItems: [rec], images: image ? [image] : [] } }, (d) => ({ ...d, closetItems: [...d.closetItems, rec] }));
+      return ok ? rec : null;
+    },
     async savePerson(draft, file, keepImage) { return saveDoc('people', normPerson, draft, file, keepImage); },
     async saveOccasion(draft, file, keepImage) { return saveDoc('occasions', normOccasion, draft, file, keepImage); },
     /** Deletes a gift profile and only that person's gift ideas. */
@@ -184,9 +238,10 @@ export function StoreProvider({ children, onError, onDeleted, onPurchased }) {
     },
     async deleteDoc(store, id) {
       const r = dataRef.current[store].find((x) => x.id === id); if (!r) return false;
-      const undo = { put: { [store]: [r], images: await readImages([r.coverImageId]) } };
-      const ok = await run({ del: { [store]: [id], images: [r.coverImageId].filter(Boolean) } }, (d) => ({ ...d, [store]: d[store].filter((x) => x.id !== id) }));
-      if (ok && onDeleted) onDeleted(`Deleted ${r.name}`, () => restoreSnap(undo));
+      const pic = r.coverImageId || r.imageId;
+      const undo = { put: { [store]: [r], images: await readImages([pic]) } };
+      const ok = await run({ del: { [store]: [id], images: [pic].filter(Boolean) } }, (d) => ({ ...d, [store]: d[store].filter((x) => x.id !== id) }));
+      if (ok && onDeleted) onDeleted(r.name ? `Deleted ${r.name}` : 'Deleted', () => restoreSnap(undo));
       return ok;
     },
 
@@ -229,11 +284,11 @@ export function StoreProvider({ children, onError, onDeleted, onPurchased }) {
     });
   }
 
-  async function saveDoc(store, norm, draft, file, keepImage) {
+  async function saveDoc(store, norm, draft, file, keepImage, imageField = 'coverImageId') {
     const now = Date.now();
     const prev = dataRef.current[store].find((x) => x.id === draft.id);
-    const img = imageOps(prev?.coverImageId || null, file, keepImage);
-    const rec = norm({ ...draft, id: draft.id || uid(), coverImageId: img.id, createdAt: prev?.createdAt || now, updatedAt: now });
+    const img = imageOps(prev?.[imageField] || null, file, keepImage);
+    const rec = norm({ ...draft, id: draft.id || uid(), [imageField]: img.id, createdAt: prev?.createdAt || now, updatedAt: now });
     const ok = await run({ put: { [store]: [rec], images: img.put }, del: { images: img.del } }, (d) => ({ ...d, [store]: replaceIn(d[store], rec) }));
     return ok ? rec : null;
   }
@@ -248,6 +303,18 @@ export function StoreProvider({ children, onError, onDeleted, onPurchased }) {
   const archivedOccasions = useMemo(() => allOccasions.filter(isArchived).sort((a, b) => b.date.localeCompare(a.date)), [allOccasions]);
   const archivedIds = useMemo(() => new Set(archivedOccasions.map((o) => o.id)), [archivedOccasions]);
   const packages = useMemo(() => [...data.packages].sort((a, b) => a.expectedDate.localeCompare(b.expectedDate) || a.createdAt - b.createdAt), [data.packages]);
-  const value = { ...data, categories, people, occasions, allOccasions, archivedOccasions, archivedIds, packages, byId, loading, loadError, invalid, status, actions, reload: load };
+  // Wardrobe: how often each outfit and piece has been worn, and when last
+  const wear = useMemo(() => {
+    const looks = {}, items = {};
+    const byLook = Object.fromEntries(data.looks.map((l) => [l.id, l]));
+    data.wardrobeDays.filter((w) => w.status === 'worn' && w.lookId).forEach((w) => {
+      const bump = (m, id) => { const x = m[id] || (m[id] = { count: 0, last: '' }); x.count++; if (w.date > x.last) x.last = w.date; };
+      bump(looks, w.lookId);
+      (byLook[w.lookId]?.itemIds || []).forEach((i) => bump(items, i));
+    });
+    return { looks, items };
+  }, [data.looks, data.wardrobeDays]);
+  const closetById = useMemo(() => Object.fromEntries(data.closetItems.map((c) => [c.id, c])), [data.closetItems]);
+  const value = { ...data, wear, closetById, categories, people, occasions, allOccasions, archivedOccasions, archivedIds, packages, byId, loading, loadError, invalid, status, actions, reload: load };
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }
