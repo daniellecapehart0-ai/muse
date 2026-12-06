@@ -1,3 +1,4 @@
+import { openTour, useMuseMode } from './onboarding.jsx';
 import React from 'react';
 import { useStore } from './store.jsx';
 import { useNav } from './nav.js';
@@ -17,6 +18,7 @@ export function SettingsView({ onReplayWelcome }) {
   const { open, go } = useNav();
   const { toast, confirm } = useUi();
   const store = useStore();
+  const { mode: useMode } = useMuseMode();
   const [theme, setTheme] = useState(currentTheme);
   const [mode, setMode] = useState(currentAppearance);
   const [name, setName] = useState(getName);
@@ -181,6 +183,16 @@ export function SettingsView({ onReplayWelcome }) {
           <button type="button" className="settings-row" onClick={() => open({ type: 'backup' })}>
             <span className="settings-row-icon" aria-hidden="true"><Icon name="folder" size={20} /></span>
             <span className="settings-row-text"><span className="settings-row-title">Backup &amp; export</span><span className="muted">Save a copy, restore a backup or export a spreadsheet</span></span>
+            <Icon name="arrow" size={18} />
+          </button>
+          <button type="button" className="settings-row" onClick={() => openTour('maker')}>
+            <span className="settings-row-icon" aria-hidden="true"><Icon name="heart" size={20} /></span>
+            <span className="settings-row-text"><span className="settings-row-title">Take the tour</span><span className="muted">A quick walkthrough of everything MUSE can do</span></span>
+            <Icon name="arrow" size={18} />
+          </button>
+          <button type="button" className="settings-row" onClick={() => openTour('choose')}>
+            <span className="settings-row-icon" aria-hidden="true"><Icon name="person" size={20} /></span>
+            <span className="settings-row-text"><span className="settings-row-title">How I use MUSE</span><span className="muted">{useMode === 'viewer' ? 'Seeing friends’ wishlists' : 'Making wishlists'}</span></span>
             <Icon name="arrow" size={18} />
           </button>
           <button type="button" className="settings-row" onClick={onReplayWelcome}>

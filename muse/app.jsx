@@ -17,6 +17,7 @@ import { DocPage, APP } from './legal.jsx';
 import { AuthGate } from './auth.jsx';
 import { applyTheme, currentTheme } from './themes.js';
 import { FriendsView, FriendView } from './friends.jsx';
+import { Onboarding, ViewerHome } from './onboarding.jsx';
 import { GiftsView, PersonView, OccasionView, PersonEditor, OccasionEditor, PersonCard, OccasionTile, OccasionsSection, Avatar } from './gifts.jsx';
 import { money, matches } from './util.js';
 
@@ -132,6 +133,7 @@ function Home() {
   return (
     <>
       <section className="hero">
+        <ViewerHome />
         <h1 className="hero-title">Everything you're saving up for.</h1>
         {isEmpty && <p className="lede">Save clothes and makeup you want, plan outfits and routines, and keep gift ideas for the people you love. Tap + to add your first item.</p>}
         <DataCard />
@@ -355,6 +357,7 @@ function Shell() {
       </footer>
       <TabBar route={q.trim() ? '' : r} />
       <ModalHost stack={stack} closeTop={closeTop} replaceTop={replaceTop} />
+      {!store.loading && <Onboarding />}
       {splash && <Splash loading={store.loading} onDone={() => setSplash(false)}
         empty={!store.products.length && !store.categories.length && !store.people.length && !store.occasions.length && !store.outfits.length && !store.routines.length} />}
     </NavCtx.Provider>

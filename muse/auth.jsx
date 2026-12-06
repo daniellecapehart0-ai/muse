@@ -65,7 +65,7 @@ export function AuthScreen() {
       } else if (mode === 'signup') {
         const { data, error: err } = await supabase.auth.signUp({
           email: email.trim(), password,
-          options: { emailRedirectTo: location.origin + '/', data: { display_name: name.trim() } },
+          options: { emailRedirectTo: location.origin + '/', data: { display_name: name.trim(), muse_onboarding: 'pending' } },
         });
         if (err) throw err;
         if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw new Error('already registered');
