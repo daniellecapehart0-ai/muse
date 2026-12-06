@@ -83,6 +83,17 @@ export function SettingsView({ onReplayWelcome }) {
         </div>
       </section>
 
+      <section className="section" aria-labelledby="friends-set-h">
+        <h2 className="section-title" id="friends-set-h">Friends &amp; sharing</h2>
+        <div className="settings-list">
+          <button type="button" className="settings-row" onClick={() => go('friends')}>
+            <span className="settings-row-icon" aria-hidden="true"><Icon name="person" size={20} /></span>
+            <span className="settings-row-text"><span className="settings-row-title">Friends</span><span className="muted">Your username, friend requests, and which wishlists friends can see</span></span>
+            <Icon name="arrow" size={18} />
+          </button>
+        </div>
+      </section>
+
       <section className="section" aria-labelledby="notif-h">
         <h2 className="section-title" id="notif-h">Notifications</h2>
         <NotificationSettings />

@@ -16,13 +16,14 @@ import { WardrobeView, WardrobeCard, ClosetItemEditor, LookEditor, DayEditor, Pi
 import { DocPage, APP } from './legal.jsx';
 import { AuthGate } from './auth.jsx';
 import { applyTheme, currentTheme } from './themes.js';
+import { FriendsView, FriendView } from './friends.jsx';
 import { GiftsView, PersonView, OccasionView, PersonEditor, OccasionEditor, PersonCard, OccasionTile, OccasionsSection, Avatar } from './gifts.jsx';
 import { money, matches } from './util.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
 // Routes live in the hash: home, closet, routines, collections, c-<collectionId>, gifts, p-<personId>, o-<occasionId>
-const isGifts = (r) => r === 'gifts' || r.startsWith('p-') || r.startsWith('o-');
+const isGifts = (r) => r === 'gifts' || r === 'friends' || r.startsWith('p-') || r.startsWith('o-') || r.startsWith('f-');
 const readRoute = () => (location.hash || '#home').slice(1) || 'home';
 
 function Header({ route, q, setQ }) {
@@ -335,6 +336,8 @@ function Shell() {
   else if (isWardrobe(r)) main = <WardrobeView route={r} />;
   else if (['privacy', 'terms', 'help'].includes(r)) main = <DocPage route={r} />;
   else if (r === 'settings') main = <SettingsView onReplayWelcome={() => setSplash(true)} />;
+  else if (r === 'friends') main = <FriendsView />;
+  else if (r.startsWith('f-')) main = <FriendView id={r.slice(2)} />;
   else if (r.startsWith('p-')) main = <PersonView id={r.slice(2)} />;
   else if (r.startsWith('o-')) main = <OccasionView id={r.slice(2)} />;
   else main = <Organize route={r} />;

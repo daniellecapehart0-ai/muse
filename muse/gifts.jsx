@@ -1,3 +1,4 @@
+import { FriendsCard } from './friends.jsx';
 import React from 'react';
 import { useStore } from './store.jsx';
 import { useNav } from './nav.js';
@@ -210,6 +211,7 @@ export function GiftsView() {
           </dl>
         )}
       </section>
+      <FriendsCard />
       <section className="section" aria-labelledby="people-h">
         <div className="section-head">
           <div><p className="eyebrow">Gift profiles</p><h2 className="section-title" id="people-h">People <span className="count num">{people.length}</span></h2></div>
