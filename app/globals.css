@@ -940,3 +940,4 @@ textarea.input { resize: vertical; min-height: 72px; }
 .fw-item.mine { outline: 2px solid var(--primary); }
 .fw-taken { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 800; color: var(--muted); }
 .unfriend { margin-top: 30px; }
+.eyebrow.handle { text-transform: none; letter-spacing: .02em; }

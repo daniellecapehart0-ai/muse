@@ -15,7 +15,15 @@ function useFriends() {
     try { setState({ status: 'ready', list: await F.myFriends(), error: '' }); }
     catch (e) { setState({ status: e.notReady ? 'notready' : 'error', list: [], error: e.message }); }
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    // pick up new requests when you come back to MUSE, and every 30 seconds while it's open
+    const onShow = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('focus', onShow);
+    const t = setInterval(onShow, 30000);
+    return () => { document.removeEventListener('visibilitychange', onShow); window.removeEventListener('focus', onShow); clearInterval(t); };
+  }, [load]);
   return { ...state, reload: load };
 }
 
@@ -318,7 +326,7 @@ export function FriendView({ id }) {
       <button type="button" className="link-btn back-link" onClick={() => go('friends')}><Icon name="back" size={16} /> Friends</button>
       <div className="friend-head">
         {friend && <Avatar f={friend} size="lg" />}
-        <div><p className="eyebrow">{friend?.username ? '@' + friend.username : 'Wishlist'}</p><h1 className="page-title" id="fw-h">{name}’s wishlist</h1></div>
+        <div><p className="eyebrow handle">{friend?.username ? '@' + friend.username : 'Wishlist'}</p><h1 className="page-title" id="fw-h">{name}’s wishlist</h1></div>
       </div>
       <p className="secret-note"><Icon name="lock" size={16} /> {name} can’t see what you check off. Other friends see it’s taken, so nobody doubles up.</p>
       {status === 'notready' && <NotReady />}
